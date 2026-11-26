@@ -68,7 +68,8 @@ class CheckoutPostgresTest {
         if(db!=null) db.execute("drop schema "+schema+" cascade");
     }
     Jwt jwt(UUID id) { return Jwt.withTokenValue("local").header("alg","RS256").claim("tid",tenant)
-        .claim("oid",id.toString()).claim("scp","access_as_user").issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(60)).build(); }
+        .claim("oid",id.toString()).claim("scp","access_as_user").claim("preferred_username", "cliente+ev3@example.org")
+        .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(60)).build(); }
     Map<String,Object> quote(String key,int quantity) { return tx.execute(s -> service.quote(new CheckoutController.QuoteRequest(
         List.of(new CheckoutController.Item(1L,quantity))),key,"Bearer delegated",jwt(owner))); }
     Map<String,Object> confirm(String key) { return tx.execute(s -> service.confirm(new CheckoutController.Confirmation(operation,paymentId),key,jwt(owner))); }
@@ -97,6 +98,8 @@ class CheckoutPostgresTest {
         assertEquals(1,orders.get());
         assertEquals(1,db.queryForObject("select count(*) from checkout_outbox",Integer.class));
         assertEquals(operation,db.queryForObject("select event_id from checkout_outbox",UUID.class));
+        assertEquals("cliente+ev3@example.org", db.queryForObject(
+            "select payload::jsonb ->> 'emailUsuario' from checkout_outbox", String.class));
     }
     @Test void expiredQuoteCannotCreateOrder() {
         operation=(UUID)quote("quote",2).get("operacionId");

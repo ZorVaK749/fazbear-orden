@@ -6,6 +6,7 @@ import com.fazbear.orden.model.PedidoEvent;
 import java.math.BigDecimal;
 import java.time.*;
 import java.util.*;
+import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
@@ -19,6 +20,9 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 @Profile({"ev3-local", "ev3-aws"})
 public class CheckoutService {
+    private static final Pattern ACCOUNT_EMAIL = Pattern.compile(
+        "[A-Za-z0-9_+%-](?:[A-Za-z0-9_+%-]|\\.(?=[A-Za-z0-9_+%-])){0,63}"
+        + "@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z]{2,63}");
     private final JdbcTemplate db;
     private final RestClient http = RestClient.builder()
         .requestFactory(new org.springframework.http.client.JdkClientHttpRequestFactory(
@@ -50,6 +54,16 @@ public class CheckoutService {
             return id;
         } catch (RuntimeException e) { throw error(HttpStatus.FORBIDDEN,"OWNER_REQUIRED"); }
     }
+    static String notificationEmail(Jwt jwt) {
+        for (String claim : List.of("email", "preferred_username", "upn")) {
+            if (jwt.getClaims().get(claim) instanceof String address
+                    && address.length() <= 254 && ACCOUNT_EMAIL.matcher(address).matches()) {
+                return address;
+            }
+        }
+        return "";
+    }
+
     static ResponseStatusException error(HttpStatus status, String message) {
         return new ResponseStatusException(status,message);
     }
@@ -156,7 +170,8 @@ public class CheckoutService {
             throw error(HttpStatus.BAD_GATEWAY,"INVALID_PEDIDOS_RESPONSE");
         db.update("update checkout_quote set pedido_id=?,pago_id=?,confirm_key=?,pago_simulado=? where id=?",
                 id.longValue(),request.pagoId(),key,simulated,request.operacionId());
-        PedidoEvent event=new PedidoEvent(id.longValue(),owner.toString(),"",(BigDecimal)q.get("importe"),"PENDIENTE",LocalDateTime.now().toString());
+        PedidoEvent event=new PedidoEvent(id.longValue(),owner.toString(),notificationEmail(jwt),
+            (BigDecimal)q.get("importe"),"PENDIENTE",LocalDateTime.now().toString());
         event.setEventoId(request.operacionId().toString());
         event.setItems(decode(q.get("items").toString()).stream().map(i -> new PedidoEvent.ItemStock(
             ((Number)i.get("productoId")).longValue(),((Number)i.get("cantidad")).intValue())).toList());
